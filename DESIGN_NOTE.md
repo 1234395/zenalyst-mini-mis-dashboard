@@ -1,0 +1,11 @@
+# Design note — Mini MIS Dashboard
+
+**Storage.** SQLite stores normalized `invoices`, `vouchers` and `bank_lines` tables, keyed by SAP document number, Tally voucher number and bank transaction ID. A `parties` directory holds canonical SAP party identities. `links` stores each reconciliation edge with match type, confidence, reason and a payment-group ID. Raw rows are retained as JSON so a reviewer can trace normalized values back to the input. Source IDs are primary keys and are upserted, making ingestion idempotent.
+
+**Indexes.** Date indexes on invoices, vouchers and bank lines support month-end MIS and date-window candidate selection. Indexes on both link endpoints support traversal from invoice to voucher to bank. For production Postgres, I would add composite indexes beginning with `tenant_id`, plus indexes on normalized party key, reference hash and amount/date buckets.
+
+**Matching.** Reconciliation is a sequence of deterministic passes: reference, party + amount + date, unique bounded subset-sum for combined settlements, then Tally-to-bank direct and grouped settlement matching. A link is never made on amount alone. Confidence and a human-readable reason are emitted for every accepted edge; ambiguous candidate sets are sent to `needs_review`.
+
+**Scale to 50 clients × 10 lakh rows/month.** Replace SQLite with tenant-scoped Postgres partitions and batch ingestion. Use a queue to isolate client/month runs, generate candidates using indexed references/parties/amount buckets/date windows, and score only the reduced candidate set. Store immutable source batches, rule versions, match evidence and invoice-payment allocations. Precompute monthly aggregates and enforce tenant isolation at the database layer. This keeps matching explainable and avoids all-pairs comparisons as transaction volume grows.
+
+**Assumptions requiring July-key validation.** The brief supports day-first date parsing, Tally debit=inflow/credit=outflow, bank credit=inflow/debit=outflow, and the named MIS definitions. TDS ranges, combined/split allocations, the bank balance convention, and exception treatment are starter assumptions documented in `README.md`; the actual data-pack README and July key were not supplied with the brief and must be used for calibration.
